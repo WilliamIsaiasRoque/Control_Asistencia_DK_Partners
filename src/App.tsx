@@ -509,7 +509,7 @@ function App() {
           ) : adminSection === 'history' ? (
             isAdmin ? <AdminTeamHistory workers={history} self={profile} clock={clock} /> : <WorkerHistoryDashboard workerId={profile.id} clock={clock} />
           ) : isAdmin && adminSection === 'correction' ? (
-            <AttendanceCorrectionPanel workers={history} onSaved={() => profile ? loadData(profile) : Promise.resolve()} />
+            <AttendanceCorrectionPanel workers={history} self={profile} onSaved={() => profile ? loadData(profile) : Promise.resolve()} />
           ) : isAdmin && adminSection === 'location' ? (
             <AttendanceLocationSettingsPanel />
           ) : isAdmin ? (
@@ -937,7 +937,7 @@ type AttendanceAdjustment = {
   created_at: string
 }
 
-function AttendanceCorrectionPanel({ workers, onSaved }: { workers: AttendanceRecord[]; onSaved: () => Promise<void> }) {
+function AttendanceCorrectionPanel({ workers, self, onSaved }: { workers: AttendanceRecord[]; self: Profile; onSaved: () => Promise<void> }) {
   const [workerId, setWorkerId] = useState('')
   const [workDate, setWorkDate] = useState(localDateKey())
   const [checkIn, setCheckIn] = useState('')
@@ -947,11 +947,12 @@ function AttendanceCorrectionPanel({ workers, onSaved }: { workers: AttendanceRe
   const [loadingRecord, setLoadingRecord] = useState(false)
   const [adjustments, setAdjustments] = useState<AttendanceAdjustment[]>([])
   const [message, setMessage] = useState<Notice | null>(null)
-  const workerName = (id: string) => workers.find((worker) => worker.worker_id === id)?.worker?.full_name || 'Trabajador'
+  const workerName = (id: string) => id === self.id ? `${self.full_name} (administrador)` : workers.find((worker) => worker.worker_id === id)?.worker?.full_name || 'Trabajador'
+  const correctingSelf = workerId === self.id
 
   useEffect(() => {
-    if (!workerId && workers.length) setWorkerId(workers[0].worker_id)
-  }, [workerId, workers])
+    if (!workerId || (workerId !== self.id && !workers.some((worker) => worker.worker_id === workerId))) setWorkerId(self.id)
+  }, [workerId, workers, self.id])
 
   const loadAdjustments = useCallback(async () => {
     if (!supabase) return
@@ -1025,10 +1026,10 @@ function AttendanceCorrectionPanel({ workers, onSaved }: { workers: AttendanceRe
       })
       if (error) throw error
       setReason('')
-      setMessage({ tone: 'success', text: 'Corrección guardada en Supabase y puesta en cola para Google Sheets.' })
+      setMessage({ tone: 'success', text: correctingSelf ? 'Tu corrección se guardó en el sistema. Los registros del administrador no se envían a Google Sheets.' : 'Corrección guardada en Supabase y puesta en cola para Google Sheets.' })
       const refreshes = await Promise.allSettled([onSaved(), loadAdjustments()])
       if (refreshes.some((result) => result.status === 'rejected')) {
-        setMessage({ tone: 'info', text: 'La corrección sí se guardó y quedó en cola. Actualiza el panel para ver los datos más recientes.' })
+        setMessage({ tone: 'info', text: correctingSelf ? 'La corrección sí se guardó. Actualiza el panel para ver los datos más recientes.' : 'La corrección sí se guardó y quedó en cola. Actualiza el panel para ver los datos más recientes.' })
       }
     } catch (error) {
       const detail = getErrorDetail(error)
@@ -1040,10 +1041,13 @@ function AttendanceCorrectionPanel({ workers, onSaved }: { workers: AttendanceRe
 
   return <section className="panel correction-panel">
     <div className="panel-heading"><div><span className="eyebrow">ADMINISTRACIÓN</span><h2>Corregir asistencia</h2></div><ShieldCheck size={18} className="muted-icon" /></div>
-    <p className="panel-description">La corrección se guarda en Supabase, exige un motivo y vuelve a poner esa fecha en la cola de sincronización.</p>
+    <p className="panel-description">Las correcciones exigen un motivo. Las marcas de trabajadores se sincronizan con Google Sheets; las del administrador quedan solo en el sistema.</p>
     <form className="correction-form" onSubmit={submitCorrection}>
-      <label>Trabajador<select value={workerId} onChange={(event) => setWorkerId(event.target.value)} required disabled={saving || workers.length === 0}>
-        {workers.map((worker) => <option key={worker.worker_id} value={worker.worker_id}>{worker.worker?.full_name || 'Trabajador'}</option>)}
+      <label>Persona<select value={workerId} onChange={(event) => setWorkerId(event.target.value)} required disabled={saving}>
+        <option value={self.id}>{self.full_name} (mi asistencia)</option>
+        <optgroup label="Trabajadores">
+          {workers.map((worker) => <option key={worker.worker_id} value={worker.worker_id}>{worker.worker?.full_name || 'Trabajador'}</option>)}
+        </optgroup>
       </select></label>
       <label>Fecha<input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} required disabled={saving} /></label>
       <label>Entrada<input type="time" value={checkIn} onChange={(event) => setCheckIn(event.target.value)} disabled={saving || loadingRecord} /></label>
